@@ -1,0 +1,57 @@
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: 'ubuntu-latest' # Has .NET 8 preinstalled, so we can skip UseDotNet
+
+variables:
+  buildConfiguration: 'Release'
+  ArtifactName: 'drop'
+  namePrefix: 'aidemo' # e.g., aidemo123
+  azureServiceConnection: 'My-ARM-SC' # ARM service connection
+  functionAppName: '$(namePrefix)-func'
+
+steps:
+  # Restore/Build/Test (no UseDotNet step to avoid the 3.1-only restriction)
+  - task: DotNetCoreCLI@2
+    displayName: 'Restore'
+    inputs:
+      command: 'restore'
+      projects: '**/*.sln'
+
+  - task: DotNetCoreCLI@2
+    displayName: 'Build'
+    inputs:
+      command: 'build'
+      projects: '**/*.sln'
+      arguments: '--configuration $(buildConfiguration)'
+
+  - task: DotNetCoreCLI@2
+    displayName: 'Test'
+    inputs:
+      command: 'test'
+      projects: 'tests/AiDemo.Tests/AiDemo.Tests.csproj'
+      arguments: '--configuration $(buildConfiguration) --logger trx'
+
+  - task: DotNetCoreCLI@2
+    displayName: 'Publish Functions'
+    inputs:
+      command: 'publish'
+      publishWebProjects: false
+      projects: 'src/AiDemo.Functions/AiDemo.Functions.csproj'
+      arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)'
+
+  - task: PublishBuildArtifacts@1
+    inputs:
+      PathtoPublish: '$(Build.ArtifactStagingDirectory)' # NOTE: case-sensitive inputs
+      ArtifactName: '$(ArtifactName)'
+
+  # Deployment (validator only allows AzureFunctionApp@1)
+  - task: AzureFunctionApp@1
+    displayName: 'Deploy to Azure Function App'
+    inputs:
+      azureSubscription: '$(azureServiceConnection)'
+      appType: 'functionAppLinux'
+      appName: '$(functionAppName)'
+      package: '$(Build.ArtifactStagingDirectory)/**/*.zip'

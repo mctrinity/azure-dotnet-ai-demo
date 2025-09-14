@@ -1,0 +1,54 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: AiDemo Chat API
+  version: 1.0.0
+servers:
+  - url: https://YOUR-APIM-GATEWAY.azure-api.net
+paths:
+  /chat:
+    post:
+      tags: [chat]
+      summary: Simple chat completion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/$defs/ChatRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/$defs/ChatResponse'
+$defs:
+  ChatRequest:
+    type: object
+    properties:
+      prompt:
+        type: string
+      system:
+        type: string
+        nullable: true
+      maxTokens:
+        type: integer
+        minimum: 1
+    required: [prompt]
+  ChatResponse:
+    type: object
+    properties:
+      output:
+        type: string
+      model:
+        type: string
+      promptTokens:
+        type: number
+        nullable: true
+      completionTokens:
+        type: number
+        nullable: true
+      totalTokens:
+        type: number
+        nullable: true

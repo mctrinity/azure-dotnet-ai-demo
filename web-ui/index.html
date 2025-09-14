@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Azure .NET AI Demo – Chat UI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <div class="max-w-3xl mx-auto py-10 px-4">
+    <header class="mb-6">
+      <h1 class="text-2xl font-bold">Azure .NET AI Demo – Chat UI</h1>
+      <p class="text-slate-400 mt-1">Simple frontend to call your Azure Function <code class="bg-slate-800 px-1 py-0.5 rounded">/api/chat</code>.</p>
+    </header>
+
+    <!-- Config Card -->
+    <section class="bg-slate-900/60 border border-slate-800 rounded-2xl shadow p-4 mb-6">
+      <h2 class="font-semibold mb-3">Connection</h2>
+      <div class="grid md:grid-cols-2 gap-3">
+        <label class="block">
+          <span class="text-sm text-slate-300">Function Base URL</span>
+          <input id="baseUrl" type="url" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="http://localhost:7071" />
+        </label>
+        <label class="block">
+          <span class="text-sm text-slate-300">Function Key (optional)</span>
+          <input id="funcKey" type="password" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="?code=..." />
+        </label>
+      </div>
+      <div class="flex items-center gap-3 mt-3">
+        <button id="btnCheck" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl px-3 py-2 text-sm">Check health</button>
+        <span id="healthStatus" class="text-sm text-slate-400"></span>
+      </div>
+    </section>
+
+    <!-- Chat Card -->
+    <section class="bg-slate-900/60 border border-slate-800 rounded-2xl shadow p-4">
+      <div class="grid md:grid-cols-2 gap-3 mb-3">
+        <label class="block md:col-span-2">
+          <span class="text-sm text-slate-300">System (optional)</span>
+          <input id="system" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="You are a concise assistant." />
+        </label>
+        <label class="block md:col-span-2">
+          <span class="text-sm text-slate-300">Prompt</span>
+          <textarea id="prompt" rows="4" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Ask something..."></textarea>
+        </label>
+      </div>
+      <div class="flex gap-3">
+        <button id="btnSend" class="bg-indigo-600 hover:bg-indigo-500 rounded-xl px-4 py-2 font-medium">Send</button>
+        <button id="btnClear" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl px-3 py-2">Clear</button>
+      </div>
+
+      <div id="error" class="hidden mt-3 text-sm text-rose-400"></div>
+
+      <div id="history" class="mt-4 space-y-4"></div>
+    </section>
+
+    <footer class="mt-10 text-xs text-slate-500">
+      Tip: if you deployed with <code>AuthorizationLevel.Function</code>, add your function key above. For local demo, you can keep it anonymous.
+    </footer>
+  </div>
+
+  <script>
+    const els = {
+      baseUrl: document.getElementById('baseUrl'),
+      funcKey: document.getElementById('funcKey'),
+      system: document.getElementById('system'),
+      prompt: document.getElementById('prompt'),
+      btnSend: document.getElementById('btnSend'),
+      btnClear: document.getElementById('btnClear'),
+      btnCheck: document.getElementById('btnCheck'),
+      healthStatus: document.getElementById('healthStatus'),
+      history: document.getElementById('history'),
+      error: document.getElementById('error')
+    };
+
+    // Defaults
+    const saved = JSON.parse(localStorage.getItem('aidemo_ui') || '{}');
+    els.baseUrl.value = saved.baseUrl || 'http://localhost:7071';
+    els.funcKey.value = saved.funcKey || '';
+
+    function saveState() {
+      localStorage.setItem('aidemo_ui', JSON.stringify({
+        baseUrl: els.baseUrl.value.trim(),
+        funcKey: els.funcKey.value.trim()
+      }));
+    }
+
+    function setError(msg) {
+      if (!msg) { els.error.classList.add('hidden'); els.error.textContent = ''; return; }
+      els.error.classList.remove('hidden');
+      els.error.textContent = msg;
+    }
+
+    function addBubble(role, text, meta = '') {
+      const wrap = document.createElement('div');
+      wrap.className = 'flex gap-3';
+      const isUser = role === 'user';
+      wrap.innerHTML = `
+        <div class="shrink-0 w-8 h-8 rounded-full ${isUser ? 'bg-indigo-600' : 'bg-emerald-600'} grid place-items-center text-xs font-bold">
+          ${isUser ? 'U' : 'AI'}
+        </div>
+        <div class="flex-1">
+          <div class="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-3 whitespace-pre-wrap">${escapeHtml(text)}</div>
+          ${meta ? `<div class="mt-1 text-[11px] text-slate-500">${meta}</div>` : ''}
+        </div>`;
+      els.history.appendChild(wrap);
+      els.history.scrollTop = els.history.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>\"]/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[s]));
+    }
+
+    async function callHealth() {
+      setError('');
+      els.healthStatus.textContent = 'Checking...';
+      saveState();
+      try {
+        const base = els.baseUrl.value.replace(/\/$/, '');
+        const res = await fetch(`${base}/api/healthz`);
+        els.healthStatus.textContent = res.ok ? 'ok' : `error ${res.status}`;
+      } catch (e) {
+        els.healthStatus.textContent = 'unreachable';
+      }
+    }
+
+    async function sendPrompt() {
+      setError('');
+      saveState();
+      const base = els.baseUrl.value.replace(/\/$/, '');
+      const key = els.funcKey.value.trim();
+      const url = `${base}/api/chat${key ? `?code=${encodeURIComponent(key)}` : ''}`;
+      const payload = {
+        prompt: els.prompt.value.trim(),
+        system: els.system.value.trim() || undefined
+      };
+      if (!payload.prompt) { setError('Enter a prompt'); return; }
+
+      addBubble('user', payload.prompt);
+      els.prompt.value = '';
+      const t0 = performance.now();
+
+      const btnText = els.btnSend.textContent;
+      els.btnSend.textContent = 'Sending…';
+      els.btnSend.disabled = true;
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const err = await res.text();
+          throw new Error(`HTTP ${res.status}: ${err}`);
+        }
+        const data = await res.json();
+        const dt = (performance.now() - t0).toFixed(0);
+        addBubble('assistant', data.output ?? data.Output ?? '(no content)', `model: ${data.model ?? data.Model} · ${dt} ms · tokens: ${data.totalTokens ?? data.TotalTokens ?? 'n/a'}`);
+      } catch (e) {
+        setError(String(e.message || e));
+      } finally {
+        els.btnSend.textContent = btnText;
+        els.btnSend.disabled = false;
+      }
+    }
+
+    els.btnSend.addEventListener('click', sendPrompt);
+    els.btnClear.addEventListener('click', () => { els.history.innerHTML = ''; setError(''); });
+    els.btnCheck.addEventListener('click', callHealth);
+    els.prompt.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        sendPrompt();
+      }
+    });
+
+    // Auto health check on load
+    callHealth();
+  </script>
+</body>
+</html>
